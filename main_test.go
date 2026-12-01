@@ -18,3 +18,18 @@ func TestDiffLinesIdenticalFiles(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestMaskSecrets(t *testing.T) {
+	got := maskSecrets("token=abc123 password: hunter2 mode=prod")
+	want := "token=*** password: *** mode=prod"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestDiffEntries(t *testing.T) {
+	got := diffEntries("token=old\nmode=prod", "token=new\nmode=dev")
+	if got[0].Status != "changed" || got[0].Old != "token=***" || got[0].New != "token=***" {
+		t.Fatalf("unexpected secret diff: %+v", got[0])
+	}
+}

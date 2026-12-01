@@ -1,11 +1,25 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 )
+
+type diffEntry struct {
+	Status string `json:"status"`
+	Old    string `json:"old,omitempty"`
+	New    string `json:"new,omitempty"`
+}
+
+var secretPattern = regexp.MustCompile(`(?i)(password|passwd|secret|token|api[_-]?key|private[_-]?key)(\s*[:=]\s*)[^\s#]+`)
+
+func maskSecrets(line string) string {
+	return secretPattern.ReplaceAllString(line, `${1}${2}***`)
+}
 
 func diffLines(left, right string) []string {
 	oldLines := strings.Split(strings.ReplaceAll(left, "\r\n", "\n"), "\n")
@@ -37,7 +51,28 @@ func diffLines(left, right string) []string {
 	return result
 }
 
+func diffEntries(left, right string) []diffEntry {
+	lines := diffLines(left, right)
+	entries := make([]diffEntry, 0, len(lines))
+	for index := 0; index < len(lines); index++ {
+		line := lines[index]
+		switch {
+		case strings.HasPrefix(line, "- ") && index+1 < len(lines) && strings.HasPrefix(lines[index+1], "+ "):
+			entries = append(entries, diffEntry{Status: "changed", Old: maskSecrets(strings.TrimPrefix(line, "- ")), New: maskSecrets(strings.TrimPrefix(lines[index+1], "+ "))})
+			index++
+		case strings.HasPrefix(line, "- "):
+			entries = append(entries, diffEntry{Status: "removed", Old: maskSecrets(strings.TrimPrefix(line, "- "))})
+		case strings.HasPrefix(line, "+ "):
+			entries = append(entries, diffEntry{Status: "added", New: maskSecrets(strings.TrimPrefix(line, "+ "))})
+		default:
+			entries = append(entries, diffEntry{Status: "unchanged", Old: maskSecrets(strings.TrimPrefix(line, "  "))})
+		}
+	}
+	return entries
+}
+
 func main() {
+	jsonOutput := flag.Bool("json", false, "write structured JSON output")
 	flag.Parse()
 	if flag.NArg() != 2 {
 		fmt.Fprintln(os.Stderr, "usage: configdiff LEFT RIGHT")
@@ -53,7 +88,14 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	if *jsonOutput {
+		if err := json.NewEncoder(os.Stdout).Encode(diffEntries(string(left), string(right))); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	for _, line := range diffLines(string(left), string(right)) {
-		fmt.Println(line)
+		fmt.Println(maskSecrets(line))
 	}
 }
