@@ -5,6 +5,28 @@ import (
 	"testing"
 )
 
+func TestNormalizeConfigJSON(t *testing.T) {
+	got, err := normalizeConfig("config.json", []byte(`{"b":2,"a":{"enabled":true}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n  \"a\": {\n    \"enabled\": true\n  },\n  \"b\": 2\n}"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestNormalizeConfigYAML(t *testing.T) {
+	got, err := normalizeConfig("config.yaml", []byte("service:\n  port: 8080\n  enabled: true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n  \"service\": {\n    \"enabled\": true,\n    \"port\": 8080\n  }\n}"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestDiffLinesShowsChanges(t *testing.T) {
 	got := diffLines("port=80\nhost=old", "port=8080\nhost=old\nmode=prod")
 	want := []string{"- port=80", "+ port=8080", "  host=old", "+ mode=prod"}

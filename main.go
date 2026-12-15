@@ -5,8 +5,11 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 type diffEntry struct {
@@ -71,6 +74,48 @@ func diffEntries(left, right string) []diffEntry {
 	return entries
 }
 
+func normalizeConfig(path string, data []byte) (string, error) {
+	ext := strings.ToLower(filepath.Ext(path))
+	if ext != ".json" && ext != ".yaml" && ext != ".yml" {
+		return string(data), nil
+	}
+	var value any
+	if ext == ".json" {
+		if err := json.Unmarshal(data, &value); err != nil {
+			return "", fmt.Errorf("parse %s: %w", path, err)
+		}
+	} else if err := yaml.Unmarshal(data, &value); err != nil {
+		return "", fmt.Errorf("parse %s: %w", path, err)
+	}
+	normalized, err := json.MarshalIndent(normalizeValue(value), "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("normalize %s: %w", path, err)
+	}
+	return string(normalized), nil
+}
+
+func normalizeValue(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		result := make(map[string]any, len(typed))
+		for key, item := range typed {
+			result[key] = normalizeValue(item)
+		}
+		return result
+	case map[any]any:
+		result := make(map[string]any, len(typed))
+		for key, item := range typed {
+			result[fmt.Sprint(key)] = normalizeValue(item)
+		}
+		return result
+	case []any:
+		for index, item := range typed {
+			typed[index] = normalizeValue(item)
+		}
+	}
+	return value
+}
+
 func main() {
 	jsonOutput := flag.Bool("json", false, "write structured JSON output")
 	flag.Parse()
@@ -88,14 +133,24 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	leftText, err := normalizeConfig(flag.Arg(0), left)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	rightText, err := normalizeConfig(flag.Arg(1), right)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	if *jsonOutput {
-		if err := json.NewEncoder(os.Stdout).Encode(diffEntries(string(left), string(right))); err != nil {
+		if err := json.NewEncoder(os.Stdout).Encode(diffEntries(leftText, rightText)); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return
 	}
-	for _, line := range diffLines(string(left), string(right)) {
+	for _, line := range diffLines(leftText, rightText) {
 		fmt.Println(maskSecrets(line))
 	}
 }
