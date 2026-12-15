@@ -19,8 +19,10 @@ type diffEntry struct {
 }
 
 var secretPattern = regexp.MustCompile(`(?i)(password|passwd|secret|token|api[_-]?key|private[_-]?key)(\s*[:=]\s*)[^\s#]+`)
+var quotedSecretPattern = regexp.MustCompile(`(?i)("(?:password|passwd|secret|token|api[_-]?key|private[_-]?key)"\s*:\s*")[^"]*(")`)
 
 func maskSecrets(line string) string {
+	line = quotedSecretPattern.ReplaceAllString(line, `${1}***${2}`)
 	return secretPattern.ReplaceAllString(line, `${1}${2}***`)
 }
 

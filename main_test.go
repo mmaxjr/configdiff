@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -53,5 +54,25 @@ func TestDiffEntries(t *testing.T) {
 	got := diffEntries("token=old\nmode=prod", "token=new\nmode=dev")
 	if got[0].Status != "changed" || got[0].Old != "token=***" || got[0].New != "token=***" {
 		t.Fatalf("unexpected secret diff: %+v", got[0])
+	}
+}
+
+func TestStructuredConfigSecretsAreMasked(t *testing.T) {
+	left, err := normalizeConfig("config.json", []byte(`{"credentials":{"api_key":"old-value"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	right, err := normalizeConfig("config.yaml", []byte("credentials:\n  api_key: new-value\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := diffEntries(left, right)
+	for _, entry := range entries {
+		if strings.Contains(entry.Old+entry.New, "old-value") || strings.Contains(entry.Old+entry.New, "new-value") {
+			t.Fatalf("secret leaked in structured diff: %+v", entry)
+		}
+	}
+	if len(entries) == 0 {
+		t.Fatal("expected a structured configuration change")
 	}
 }
