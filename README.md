@@ -12,7 +12,8 @@ Lines prefixed with `-` were removed, `+` were added, and two spaces indicate
 unchanged content.
 
 JSON and YAML files are compared structurally, so key order does not create a
-false change. Other file types are compared line by line.
+false change. JSON output reports recursive paths such as `service.port`.
+Other file types are compared line by line.
 
 Common credentials are masked automatically. JSON output is useful for scripts.
 

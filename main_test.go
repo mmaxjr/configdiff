@@ -76,3 +76,18 @@ func TestStructuredConfigSecretsAreMasked(t *testing.T) {
 		t.Fatal("expected a structured configuration change")
 	}
 }
+
+func TestStructuredDiffReportsNestedPaths(t *testing.T) {
+	left, err := parseStructuredConfig("config.yaml", []byte("service:\n  port: 8080\n  labels:\n    tier: web\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	right, err := parseStructuredConfig("config.yaml", []byte("service:\n  port: 9090\n  labels:\n    tier: api\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := structuredDiff(left, right, "")
+	if len(got) != 2 || got[0].Path != "service.labels.tier" || got[1].Path != "service.port" {
+		t.Fatalf("unexpected recursive diff: %+v", got)
+	}
+}

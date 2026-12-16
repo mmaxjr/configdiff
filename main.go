@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -14,6 +16,7 @@ import (
 
 type diffEntry struct {
 	Status string `json:"status"`
+	Path   string `json:"path,omitempty"`
 	Old    string `json:"old,omitempty"`
 	New    string `json:"new,omitempty"`
 }
@@ -118,6 +121,94 @@ func normalizeValue(value any) any {
 	return value
 }
 
+func parseStructuredConfig(path string, data []byte) (any, error) {
+	ext := strings.ToLower(filepath.Ext(path))
+	var value any
+	switch ext {
+	case ".json":
+		if err := json.Unmarshal(data, &value); err != nil {
+			return nil, fmt.Errorf("parse %s: %w", path, err)
+		}
+	case ".yaml", ".yml":
+		if err := yaml.Unmarshal(data, &value); err != nil {
+			return nil, fmt.Errorf("parse %s: %w", path, err)
+		}
+	default:
+		return nil, nil
+	}
+	return normalizeValue(value), nil
+}
+
+func maskedValue(value any) string {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return maskSecrets(fmt.Sprint(value))
+	}
+	return maskSecrets(string(encoded))
+}
+
+func structuredDiff(left, right any, path string) []diffEntry {
+	leftMap, leftIsMap := left.(map[string]any)
+	rightMap, rightIsMap := right.(map[string]any)
+	if leftIsMap && rightIsMap {
+		keys := make(map[string]struct{}, len(leftMap)+len(rightMap))
+		for key := range leftMap {
+			keys[key] = struct{}{}
+		}
+		for key := range rightMap {
+			keys[key] = struct{}{}
+		}
+		ordered := make([]string, 0, len(keys))
+		for key := range keys {
+			ordered = append(ordered, key)
+		}
+		sort.Strings(ordered)
+		entries := make([]diffEntry, 0)
+		for _, key := range ordered {
+			childPath := key
+			if path != "" {
+				childPath = path + "." + key
+			}
+			oldValue, oldExists := leftMap[key]
+			newValue, newExists := rightMap[key]
+			switch {
+			case !oldExists:
+				entries = append(entries, diffEntry{Status: "added", Path: childPath, New: maskedValue(newValue)})
+			case !newExists:
+				entries = append(entries, diffEntry{Status: "removed", Path: childPath, Old: maskedValue(oldValue)})
+			default:
+				entries = append(entries, structuredDiff(oldValue, newValue, childPath)...)
+			}
+		}
+		return entries
+	}
+	leftList, leftIsList := left.([]any)
+	rightList, rightIsList := right.([]any)
+	if leftIsList && rightIsList {
+		entries := make([]diffEntry, 0)
+		max := len(leftList)
+		if len(rightList) > max {
+			max = len(rightList)
+		}
+		for index := 0; index < max; index++ {
+			childPath := fmt.Sprintf("%s[%d]", path, index)
+			switch {
+			case index >= len(leftList):
+				entries = append(entries, diffEntry{Status: "added", Path: childPath, New: maskedValue(rightList[index])})
+			case index >= len(rightList):
+				entries = append(entries, diffEntry{Status: "removed", Path: childPath, Old: maskedValue(leftList[index])})
+			default:
+				entries = append(entries, structuredDiff(leftList[index], rightList[index], childPath)...)
+			}
+		}
+		return entries
+	}
+	if !reflect.DeepEqual(left, right) {
+		return []diffEntry{{Status: "changed", Path: path, Old: maskedValue(left), New: maskedValue(right)}}
+	}
+	return nil
+}
+
 func main() {
 	jsonOutput := flag.Bool("json", false, "write structured JSON output")
 	flag.Parse()
@@ -146,6 +237,23 @@ func main() {
 		os.Exit(1)
 	}
 	if *jsonOutput {
+		leftStructured, leftErr := parseStructuredConfig(flag.Arg(0), left)
+		rightStructured, rightErr := parseStructuredConfig(flag.Arg(1), right)
+		if leftErr != nil || rightErr != nil {
+			err = leftErr
+			if err == nil {
+				err = rightErr
+			}
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if leftStructured != nil && rightStructured != nil {
+			if err := json.NewEncoder(os.Stdout).Encode(structuredDiff(leftStructured, rightStructured, "")); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		}
 		if err := json.NewEncoder(os.Stdout).Encode(diffEntries(leftText, rightText)); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
